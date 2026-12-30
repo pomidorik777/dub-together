@@ -82,6 +82,18 @@ function clearPeerStartupTimeout() {
   peerStartupTimeout = null;
 }
 
+async function wakeRoomServer() {
+  setLobbyStatus('Запускаем сервер комнат…');
+  try {
+    await Promise.race([
+      fetch('https://peerjs-server.onrender.com/', { cache: 'no-store', mode: 'cors' }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('wake timeout')), 90000)),
+    ]);
+  } catch (error) {
+    console.warn('Room server warm-up did not finish:', error);
+  }
+}
+
 function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
 
 function normalizeRoomCode(value) {
@@ -128,19 +140,21 @@ function setupHostPeer() {
   state.hostAttempts = 0;
   state.isHost = true;
   state.connected = false;
-  setLobbyStatus('Проверяем сервер комнаты…');
+  setLobbyStatus('Запускаем сервер комнат…');
   const connectHost = () => {
     state.hostAttempts += 1;
-    setLobbyStatus(state.hostAttempts === 1 ? 'Проверяем сервер комнаты…' : `Повторное подключение (${state.hostAttempts})…`);
+    setLobbyStatus(`Подключаем комнату (попытка ${state.hostAttempts}/6)…`);
     const peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
     state.peer = peer;
     peerStartupTimeout = setTimeout(() => {
       if (state.peer === peer && !peer.open) {
         peer.destroy();
-        if (state.hostAttempts < 3) connectHost();
-        else setLobbyStatus('Сервер не ответил после 3 попыток · попробуй создать комнату позже', 'error');
+        if (state.hostAttempts < 6) {
+          setLobbyStatus(`Сервер просыпается · повтор ${state.hostAttempts + 1}/6…`);
+          peerStartupTimeout = setTimeout(connectHost, 4000);
+        } else setLobbyStatus('Сервер комнат пока не отвечает. Нажми «Выйти» и попробуй снова чуть позже.', 'error');
       }
-    }, 12000);
+    }, 20000);
     peer.on('open', () => {
       if (state.peer !== peer) return;
       clearPeerStartupTimeout();
@@ -155,12 +169,12 @@ function setupHostPeer() {
         setLobbyStatus('Код занят · выйди и создай новую комнату', 'error');
         return;
       }
-      if (state.hostAttempts < 3) {
-        setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}/3`);
-        peerStartupTimeout = setTimeout(connectHost, 1500);
+      if (state.hostAttempts < 6) {
+        setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}/6…`);
+        peerStartupTimeout = setTimeout(connectHost, 4000);
         return;
       }
-      setLobbyStatus('Нет связи с сервером комнат после 3 попыток · попробуй позже', 'error');
+      setLobbyStatus('Сервер комнат пока не отвечает. Нажми «Выйти» и попробуй снова чуть позже.', 'error');
     });
     peer.on('connection', connection => {
       state.connected = true;
@@ -168,7 +182,7 @@ function setupHostPeer() {
       connection.on('close', () => { state.connections = state.connections.filter(item => item !== connection); });
     });
   };
-  connectHost();
+  wakeRoomServer().finally(connectHost);
 }
 
 function setupGuestPeer() {
@@ -212,7 +226,7 @@ function setupGuestPeer() {
     });
   };
   state.guestAttempts = 0;
-  connectGuest();
+  wakeRoomServer().finally(connectGuest);
 }
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
