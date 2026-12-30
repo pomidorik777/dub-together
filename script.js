@@ -64,6 +64,13 @@ function randomCode() {
   return Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
 }
 
+const PEER_OPTIONS = {
+  host: 'peerjs-server.onrender.com',
+  port: 443,
+  path: '/',
+  secure: true,
+};
+
 function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
 
 function normalizeRoomCode(value) {
@@ -104,9 +111,9 @@ function setupHostPeer() {
   state.isHost = true;
   state.connected = false;
   setLobbyStatus('Комната создана · ждём игроков', 'connected');
-  state.peer = new Peer(roomPeerId(state.roomCode));
+  state.peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
   state.peer.on('open', () => setLobbyStatus('Комната создана · код можно отправлять', 'connected'));
-  state.peer.on('error', error => { console.error(error); setLobbyStatus('Не удалось открыть комнату · обнови страницу', 'error'); });
+  state.peer.on('error', error => { console.error(error); setLobbyStatus(error.type === 'unavailable-id' ? 'Такой код уже занят · создай новую комнату' : 'Не удалось открыть комнату · попробуй ещё раз', 'error'); });
   state.peer.on('connection', connection => {
     state.connected = true;
     connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
@@ -119,7 +126,7 @@ function setupGuestPeer() {
   if (state.peer) state.peer.destroy();
   state.isHost = false;
   setLobbyStatus('Ищем комнату…');
-  state.peer = new Peer();
+  state.peer = new Peer(PEER_OPTIONS);
   state.peer.on('error', error => { console.error(error); $('#joinError').textContent = 'Не удалось подключиться: проверь код и попроси ведущего не закрывать комнату'; setLobbyStatus('Комната не найдена', 'error'); });
   state.peer.on('open', () => {
     const connection = state.peer.connect(roomPeerId(state.roomCode), { reliable: true });
