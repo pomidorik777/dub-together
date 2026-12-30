@@ -72,6 +72,11 @@ function broadcastLobby() {
   renderPlayers();
 }
 
+function setLobbyStatus(text, type = '') {
+  const status = $('#lobbyStatus');
+  if (status) { status.textContent = text; status.className = `lobby-status ${type}`; }
+}
+
 function handlePeerMessage(message, connection) {
   if (!message || typeof message !== 'object') return;
   if (message.type === 'join' && state.isHost) {
@@ -84,6 +89,7 @@ function handlePeerMessage(message, connection) {
     state.players = message.players || state.players;
     state.roomCode = message.roomCode || state.roomCode;
     renderPlayers();
+    setLobbyStatus('Подключено к комнате · список общий', 'connected');
   }
 }
 
@@ -92,7 +98,10 @@ function setupHostPeer() {
   if (state.peer) state.peer.destroy();
   state.isHost = true;
   state.connected = false;
+  setLobbyStatus('Комната создана · ждём игроков', 'connected');
   state.peer = new Peer(roomPeerId(state.roomCode));
+  state.peer.on('open', () => setLobbyStatus('Комната создана · код можно отправлять', 'connected'));
+  state.peer.on('error', error => { console.error(error); setLobbyStatus('Не удалось открыть комнату · обнови страницу', 'error'); });
   state.peer.on('connection', connection => {
     state.connected = true;
     connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
@@ -104,13 +113,16 @@ function setupGuestPeer() {
   if (!window.Peer || !state.roomCode) return;
   if (state.peer) state.peer.destroy();
   state.isHost = false;
+  setLobbyStatus('Ищем комнату…');
   state.peer = new Peer();
+  state.peer.on('error', error => { console.error(error); $('#joinError').textContent = 'Не удалось подключиться: проверь код и попроси ведущего не закрывать комнату'; setLobbyStatus('Комната не найдена', 'error'); });
   state.peer.on('open', () => {
     const connection = state.peer.connect(roomPeerId(state.roomCode), { reliable: true });
     state.connections = [connection];
-    connection.on('open', () => { state.connected = true; connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
+    connection.on('open', () => { state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
     connection.on('data', message => handlePeerMessage(message, connection));
-    connection.on('error', () => { $('#joinError').textContent = 'Комната не найдена или ведущий вышел'; });
+    connection.on('error', error => { console.error(error); $('#joinError').textContent = 'Соединение с комнатой прервано'; setLobbyStatus('Соединение прервано', 'error'); });
+    connection.on('close', () => { setLobbyStatus('Ведущий вышел из комнаты', 'error'); });
   });
 }
 
