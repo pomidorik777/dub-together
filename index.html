@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=1.2.1" />
+  <link rel="stylesheet" href="style.css?v=1.2.2" />
 </head>
 <body>
   <div class="noise"></div>
@@ -91,12 +91,12 @@
       <div class="lobby-layout">
         <div class="lobby-heading"><div class="panel-kicker">Комната готова</div><h2>Ждём<br /><em>своих</em></h2><p class="muted">Отправь код друзьям — чем больше голосов, тем смешнее.</p><p class="lobby-status" id="lobbyStatus">Подключаем комнату…</p></div>
         <div class="room-card">
-          <div class="room-card-top"><span>КОД КОМНАТЫ</span><button class="copy-button" data-action="copy-code">Скопировать <span>↗</span></button></div>
+          <div class="room-card-top"><span>КОД КОМНАТЫ</span><button class="copy-button" id="copyCodeButton" data-action="copy-code" disabled>Сервер запускается…</button></div>
           <div class="room-code" id="roomCode">------</div>
           <div class="room-link" id="roomLink"></div>
         </div>
         <div class="players-card"><div class="card-title"><span>УЧАСТНИКИ <b id="playerCount">1</b></span><span class="pulse-label"><i></i> онлайн</span></div><div class="players-list" id="playersList"></div><button class="add-player" data-action="add-bot">+ Добавить игрока для теста</button></div>
-        <div class="lobby-footer"><button class="text-button" data-action="leave-room">Выйти</button><button class="primary-button" data-action="start-game">Начать игру <span>→</span></button></div>
+        <div class="lobby-footer"><button class="text-button" data-action="leave-room">Выйти</button><button class="primary-button" id="startGameButton" data-action="start-game" disabled>Ждём сервер…</button></div>
       </div>
     </section>
 
@@ -114,10 +114,10 @@
     </section>
   </main>
 
-  <div class="site-version" aria-label="Версия игры">v1.2.1</div>
+  <div class="site-version" aria-label="Версия игры">v1.2.2</div>
   <div class="modal hidden" id="rulesModal"><div class="modal-card"><button class="modal-close" data-action="close-rules">×</button><span class="panel-kicker">Правила за минуту</span><h2>Сделай дубль,<br /><em>который запомнят</em></h2><div class="rules-list"><div><b>01</b><p>Смотри сцену и придумай, что говорят герои.</p></div><div><b>02</b><p>Запиши голос или напиши реплику. На всё есть 45 секунд.</p></div><div><b>03</b><p>После каждого раунда голосуйте за самый смешной дубль.</p></div></div><button class="primary-button full" data-action="close-rules">Понятно, поехали!</button></div></div>
   <div class="toast" id="toast"></div>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="script.js?v=1.2.1"></script>
+  <script src="script.js?v=1.2.2"></script>
 </body>
 </html>
