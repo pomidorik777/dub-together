@@ -12,6 +12,10 @@ const state = {
   chunks: [],
   timer: null,
   seconds: 45,
+  peer: null,
+  connections: [],
+  isHost: false,
+  connected: false,
 };
 
 const scenes = {
@@ -60,6 +64,56 @@ function randomCode() {
   return Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
 }
 
+function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
+
+function broadcastLobby() {
+  const message = { type: 'lobby', players: state.players, roomCode: state.roomCode };
+  state.connections.forEach(connection => { if (connection.open) connection.send(message); });
+  renderPlayers();
+}
+
+function handlePeerMessage(message, connection) {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'join' && state.isHost) {
+    if (!state.players.some(player => player.id === message.player.id)) state.players.push(message.player);
+    connection.playerId = message.player.id;
+    if (!state.connections.includes(connection)) state.connections.push(connection);
+    broadcastLobby();
+  }
+  if (message.type === 'lobby') {
+    state.players = message.players || state.players;
+    state.roomCode = message.roomCode || state.roomCode;
+    renderPlayers();
+  }
+}
+
+function setupHostPeer() {
+  if (!window.Peer || !state.roomCode) return;
+  if (state.peer) state.peer.destroy();
+  state.isHost = true;
+  state.connected = false;
+  state.peer = new Peer(roomPeerId(state.roomCode));
+  state.peer.on('connection', connection => {
+    state.connected = true;
+    connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
+    connection.on('close', () => { state.connections = state.connections.filter(item => item !== connection); });
+  });
+}
+
+function setupGuestPeer() {
+  if (!window.Peer || !state.roomCode) return;
+  if (state.peer) state.peer.destroy();
+  state.isHost = false;
+  state.peer = new Peer();
+  state.peer.on('open', () => {
+    const connection = state.peer.connect(roomPeerId(state.roomCode), { reliable: true });
+    state.connections = [connection];
+    connection.on('open', () => { state.connected = true; connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
+    connection.on('data', message => handlePeerMessage(message, connection));
+    connection.on('error', () => { $('#joinError').textContent = 'Комната не найдена или ведущий вышел'; });
+  });
+}
+
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
 
 function renderPlayers() {
@@ -81,6 +135,7 @@ function openLobby(name) {
   $('#roomLink').textContent = `${location.origin}${location.pathname}?room=${state.roomCode}`;
   renderPlayers();
   showScreen('lobbyScreen');
+  setupHostPeer();
 }
 
 function getScene() { return scenes[state.category][state.round - 1] || scenes[state.category][0]; }
@@ -200,7 +255,7 @@ async function copyCode() {
   catch { toast(`Код комнаты: ${state.roomCode}`); }
 }
 
-function leaveRoom() { clearInterval(state.timer); showScreen('homeScreen'); }
+function leaveRoom() { clearInterval(state.timer); state.connections.forEach(connection => connection.close?.()); state.connections = []; state.peer?.destroy(); state.peer = null; showScreen('homeScreen'); }
 
 $$('[data-action]').forEach(button => button.addEventListener('click', () => {
   const action = button.dataset.action;
@@ -236,7 +291,8 @@ joinButton.addEventListener('click', () => {
   $('#joinError').textContent = '';
   renderPlayers();
   showScreen('lobbyScreen');
-  toast('Ты присоединился к комнате');
+  setupGuestPeer();
+  toast('Подключаемся к комнате…');
 });
 
 window.addEventListener('keydown', event => { if (event.key === 'Escape') $('#rulesModal').classList.add('hidden'); });
