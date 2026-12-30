@@ -150,10 +150,8 @@ function setupHostPeer() {
     peerStartupTimeout = setTimeout(() => {
       if (state.peer === peer && !peer.open) {
         peer.destroy();
-        if (state.hostAttempts < 6) {
-          setLobbyStatus(`Сервер просыпается · повтор ${state.hostAttempts + 1}/6…`);
-          peerStartupTimeout = setTimeout(connectHost, 4000);
-        } else setLobbyStatus('Сервер комнат пока не отвечает. Нажми «Выйти» и попробуй снова чуть позже.', 'error');
+        setLobbyStatus(`Сервер просыпается · повтор ${state.hostAttempts + 1}…`);
+        peerStartupTimeout = setTimeout(connectHost, Math.min(4000 + state.hostAttempts * 1500, 15000));
       }
     }, 20000);
     peer.on('open', () => {
@@ -176,12 +174,8 @@ function setupHostPeer() {
         setLobbyStatus('Код занят · выйди и создай новую комнату', 'error');
         return;
       }
-      if (state.hostAttempts < 6) {
-        setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}/6…`);
-        peerStartupTimeout = setTimeout(connectHost, 4000);
-        return;
-      }
-      setLobbyStatus('Сервер комнат пока не отвечает. Нажми «Выйти» и попробуй снова чуть позже.', 'error');
+      setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}…`);
+      peerStartupTimeout = setTimeout(connectHost, Math.min(4000 + state.hostAttempts * 1500, 15000));
     });
     peer.on('disconnected', () => {
       if (state.peer !== peer || state.hostAttempts) return;
@@ -223,8 +217,11 @@ function setupGuestPeer() {
           return;
         }
         if (!connection.open) {
-          $('#joinError').textContent = 'Сервер отвечает, но ведущая комната не зарегистрирована. Попроси ведущего выйти в главное меню и создать новую комнату, затем подключись по новому коду.';
-          setLobbyStatus('Комната не зарегистрирована на сервере', 'error');
+          $('#joinError').textContent = 'Сервер пока не нашёл комнату. Проверь, что ведущий оставил страницу открытой и у него показано «Комната создана · ждём игроков». Попробуем снова автоматически.';
+          setLobbyStatus(`Ждём регистрацию комнаты · повтор ${state.guestAttempts + 1}…`);
+          peer.destroy();
+          state.peer = null;
+          state.guestRetryTimer = setTimeout(connectGuest, 5000);
         }
       }, 15000);
       connection.on('open', () => { clearTimeout(connectionTimeout); state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
