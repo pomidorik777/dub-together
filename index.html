@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0c14" />
+  <meta name="description" content="Dub Together — весёлая игра озвучки для компании." />
+  <title>Dub Together — озвучь это!</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="noise"></div>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Dub Together">
+      <span class="brand-mark"><span></span><span></span><span></span></span>
+      <span>DUB<span class="brand-accent">.</span></span>
+    </a>
+    <div class="topbar-actions">
+      <button class="ghost-button" data-action="rules">Как играть?</button>
+      <button class="avatar" id="headerAvatar" aria-label="Профиль">?</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section class="screen active" id="homeScreen">
+      <div class="home-layout">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="live-dot"></span> игра для компании</div>
+          <h1>Озвучь.<br /><em>Сыграй.</em><br />Засияй.</h1>
+          <p class="hero-text">Смотри сцену без звука, придумай лучший голос и рассмеши друзей. Никаких сценариев — только импровизация.</p>
+          <div class="hero-actions">
+            <button class="primary-button large" data-action="create-room">Создать комнату <span>→</span></button>
+            <button class="text-button" data-action="join-open">Войти по коду</button>
+          </div>
+          <div class="social-proof"><div class="faces"><span>К</span><span>А</span><span>М</span><span>+</span></div><span>Уже играют в эту минуту</span></div>
+        </div>
+        <div class="hero-art" aria-label="Иллюстрация микрофона">
+          <div class="art-glow"></div>
+          <div class="star star-one">✦</div><div class="star star-two">✦</div><div class="star star-three">✧</div>
+          <div class="speech bubble-one">ЭТО<br /><strong>ШЕДЕВР!</strong></div>
+          <div class="speech bubble-two">ахах<br />ну ты даёшь</div>
+          <div class="mic-wrap"><div class="mic-head"><div class="mic-grille"></div></div><div class="mic-stem"></div><div class="mic-base"></div></div>
+          <div class="sound-wave wave-one"></div><div class="sound-wave wave-two"></div><div class="sound-wave wave-three"></div>
+          <div class="art-label">VOICE<br /><span>ON</span></div>
+        </div>
+      </div>
+      <div class="feature-row">
+        <div class="feature"><span class="feature-number">01</span><div><h3>Смотри</h3><p>Выбери смешную сцену</p></div></div>
+        <div class="feature"><span class="feature-number">02</span><div><h3>Озвучивай</h3><p>Твой голос — главный</p></div></div>
+        <div class="feature"><span class="feature-number">03</span><div><h3>Голосуй</h3><p>Определи победителя</p></div></div>
+      </div>
+    </section>
+
+    <section class="screen" id="setupScreen">
+      <div class="centered-panel setup-panel">
+        <button class="back-button" data-action="home">← Назад</button>
+        <div class="panel-kicker">Новая игра</div>
+        <h2>Собери свою<br /><em>компанию</em></h2>
+        <p class="muted">Создай комнату и отправь код друзьям. Можно играть на одном экране или подключить друзей по ссылке.</p>
+        <label class="field-label" for="hostName">Как тебя зовут?</label>
+        <input class="text-input" id="hostName" maxlength="18" placeholder="Например, Даша" autocomplete="name" />
+        <label class="field-label" for="categorySelect">Выбери настроение</label>
+        <div class="category-grid" id="categoryGrid">
+          <button class="category active" data-category="mix"><span>🎲</span><b>Микс</b><small>всё подряд</small></button>
+          <button class="category" data-category="films"><span>🎬</span><b>Кино</b><small>знакомые сцены</small></button>
+          <button class="category" data-category="chaos"><span>🪩</span><b>Хаос</b><small>полный сюр</small></button>
+        </div>
+        <button class="primary-button full" data-action="create-lobby">Создать комнату <span>→</span></button>
+      </div>
+    </section>
+
+    <section class="screen" id="joinScreen">
+      <div class="centered-panel narrow-panel">
+        <button class="back-button" data-action="home">← Назад</button>
+        <div class="panel-kicker">Присоединиться</div>
+        <h2>Введи код<br /><em>комнаты</em></h2>
+        <p class="muted">Попроси ведущего отправить тебе короткий код.</p>
+        <label class="field-label" for="joinCode">Код комнаты</label>
+        <input class="code-input" id="joinCode" maxlength="6" placeholder="A B C 1 2 3" autocomplete="off" />
+        <label class="field-label" for="joinName">Твоё имя</label>
+        <input class="text-input" id="joinName" maxlength="18" placeholder="Например, Миша" autocomplete="name" />
+        <button class="primary-button full" data-action="join-room">Войти в игру <span>→</span></button>
+        <p class="form-error" id="joinError"></p>
+      </div>
+    </section>
+
+    <section class="screen" id="lobbyScreen">
+      <div class="lobby-layout">
+        <div class="lobby-heading"><div class="panel-kicker">Комната готова</div><h2>Ждём<br /><em>своих</em></h2><p class="muted">Отправь код друзьям — чем больше голосов, тем смешнее.</p></div>
+        <div class="room-card">
+          <div class="room-card-top"><span>КОД КОМНАТЫ</span><button class="copy-button" data-action="copy-code">Скопировать <span>↗</span></button></div>
+          <div class="room-code" id="roomCode">------</div>
+          <div class="room-link" id="roomLink"></div>
+        </div>
+        <div class="players-card"><div class="card-title"><span>УЧАСТНИКИ <b id="playerCount">1</b></span><span class="pulse-label"><i></i> онлайн</span></div><div class="players-list" id="playersList"></div><button class="add-player" data-action="add-bot">+ Добавить игрока для теста</button></div>
+        <div class="lobby-footer"><button class="text-button" data-action="leave-room">Выйти</button><button class="primary-button" data-action="start-game">Начать игру <span>→</span></button></div>
+      </div>
+    </section>
+
+    <section class="screen" id="gameScreen">
+      <div class="game-topbar"><button class="mini-brand" data-action="leave-room">DUB<span>.</span></button><div class="round-info">РАУНД <strong id="roundNumber">01</strong> <span>/ 05</span></div><div class="game-score">⭐ <strong id="myScore">0</strong></div></div>
+      <div class="game-layout">
+        <div class="scene-side"><div class="scene-tag"><span></span> СЦЕНА БЕЗ ЗВУКА</div><h2 id="sceneTitle">Неловкая встреча</h2><p class="scene-description" id="sceneDescription">Двое незнакомцев одновременно тянутся к последнему круассану.</p><div class="scene-visual" id="sceneVisual"><div class="visual-grid"></div><div class="character character-left"><span>?</span></div><div class="character character-right"><span>!</span></div><div class="croissant">🥐</div><div class="visual-caption">IMPROVISE<br /><b>YOUR LINE</b></div></div><div class="hint-box">💡 <span>Подсказка: <b id="sceneHint">сделай вид, что всё под контролем</b></span></div></div>
+        <div class="turn-side"><div class="turn-header"><div><span class="turn-kicker">ТВОЙ ВЫХОД</span><h3>Что они<br /><em>говорят?</em></h3></div><div class="timer" id="timer"><svg viewBox="0 0 42 42"><circle class="timer-track" cx="21" cy="21" r="18"></circle><circle class="timer-progress" id="timerProgress" cx="21" cy="21" r="18"></circle></svg><strong id="timerValue">45</strong></div></div><div class="record-area"><button class="record-button" id="recordButton" data-action="record"><span class="record-icon">●</span><span id="recordLabel">Нажми и говори</span></button><p class="record-status" id="recordStatus">Микрофон не включён · можно записать дубль</p><audio id="recordingAudio" controls hidden></audio></div><div class="line-divider"><span>или напиши реплику</span></div><textarea class="line-input" id="lineInput" maxlength="120" placeholder="Например: Вы тоже за круассаном?.." rows="3"></textarea><button class="primary-button full" data-action="submit-line" id="submitButton">Отправить дубль <span>→</span></button></div>
+      </div>
+      <div class="round-result" id="roundResult"><div><span class="result-kicker">ДВОЙНОЙ ДУБ</span><h3 id="resultTitle">Вот это подача!</h3><p id="resultText">Твой дубль отправлен. Время оценить остальных.</p></div><button class="primary-button" data-action="next-round">Следующий раунд <span>→</span></button></div>
+    </section>
+
+    <section class="screen" id="resultsScreen">
+      <div class="results-layout"><div class="results-heading"><span class="panel-kicker">Игра окончена</span><h2>Зал славы<br /><em>озвучки</em></h2><p class="muted">Лучшие голоса этой компании. Не забудьте повторить!</p></div><div class="podium" id="podium"></div><button class="primary-button" data-action="play-again">Сыграть ещё <span>↻</span></button><button class="text-button" data-action="home">На главную</button></div>
+    </section>
+  </main>
+
+  <div class="modal hidden" id="rulesModal"><div class="modal-card"><button class="modal-close" data-action="close-rules">×</button><span class="panel-kicker">Правила за минуту</span><h2>Сделай дубль,<br /><em>который запомнят</em></h2><div class="rules-list"><div><b>01</b><p>Смотри сцену и придумай, что говорят герои.</p></div><div><b>02</b><p>Запиши голос или напиши реплику. На всё есть 45 секунд.</p></div><div><b>03</b><p>После каждого раунда голосуйте за самый смешной дубль.</p></div></div><button class="primary-button full" data-action="close-rules">Понятно, поехали!</button></div></div>
+  <div class="toast" id="toast"></div>
+  <script src="script.js"></script>
+</body>
+</html>
