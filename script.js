@@ -16,6 +16,8 @@ const state = {
   connections: [],
   isHost: false,
   connected: false,
+  hostAttempts: 0,
+  guestAttempts: 0,
 };
 
 const scenes = {
@@ -122,34 +124,51 @@ function handlePeerMessage(message, connection) {
 function setupHostPeer() {
   if (!window.Peer || !state.roomCode) return;
   if (state.peer) state.peer.destroy();
+  clearPeerStartupTimeout();
+  state.hostAttempts = 0;
   state.isHost = true;
   state.connected = false;
-  setLobbyStatus('Комната создана · ждём игроков', 'connected');
-  state.peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
-  peerStartupTimeout = setTimeout(() => {
-    if (!state.peer?.open) {
-      setLobbyStatus('Бесплатный сервер комнат сейчас спит или не отвечает · повтори попытку позже', 'error');
-      toast('Комната пока не готова: сервер не ответил');
-    }
-  }, 30000);
-  state.peer.on('open', () => { clearPeerStartupTimeout(); setLobbyStatus('Комната создана · код можно отправлять', 'connected'); });
-  state.peer.on('error', error => {
-    clearPeerStartupTimeout();
-    console.error('PeerJS host error:', error.type, error);
-    const messages = {
-      'unavailable-id': 'Код занят · создай новую комнату',
-      'network': 'Нет связи с сервером комнат · проверь интернет',
-      'server-error': 'Сервер комнат временно недоступен · попробуй позже',
-      'browser-incompatible': 'Браузер не поддерживает подключение комнат',
-      'ssl-unavailable': 'Для комнат требуется защищённое HTTPS-соединение',
-    };
-    setLobbyStatus(messages[error.type] || `Сервер комнаты не готов (${error.type || 'ошибка сервера'})`, 'error');
-  });
-  state.peer.on('connection', connection => {
-    state.connected = true;
-    connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
-    connection.on('close', () => { state.connections = state.connections.filter(item => item !== connection); });
-  });
+  setLobbyStatus('Проверяем сервер комнаты…');
+  const connectHost = () => {
+    state.hostAttempts += 1;
+    setLobbyStatus(state.hostAttempts === 1 ? 'Проверяем сервер комнаты…' : `Повторное подключение (${state.hostAttempts})…`);
+    const peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
+    state.peer = peer;
+    peerStartupTimeout = setTimeout(() => {
+      if (state.peer === peer && !peer.open) {
+        peer.destroy();
+        if (state.hostAttempts < 3) connectHost();
+        else setLobbyStatus('Сервер не ответил после 3 попыток · попробуй создать комнату позже', 'error');
+      }
+    }, 12000);
+    peer.on('open', () => {
+      if (state.peer !== peer) return;
+      clearPeerStartupTimeout();
+      state.hostAttempts = 0;
+      setLobbyStatus('Комната создана · ждём игроков', 'connected');
+    });
+    peer.on('error', error => {
+      if (state.peer !== peer) return;
+      clearPeerStartupTimeout();
+      console.error('PeerJS host error:', error.type, error);
+      if (error.type === 'unavailable-id') {
+        setLobbyStatus('Код занят · выйди и создай новую комнату', 'error');
+        return;
+      }
+      if (state.hostAttempts < 3) {
+        setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}/3`);
+        peerStartupTimeout = setTimeout(connectHost, 1500);
+        return;
+      }
+      setLobbyStatus('Нет связи с сервером комнат после 3 попыток · попробуй позже', 'error');
+    });
+    peer.on('connection', connection => {
+      state.connected = true;
+      connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
+      connection.on('close', () => { state.connections = state.connections.filter(item => item !== connection); });
+    });
+  };
+  connectHost();
 }
 
 function setupGuestPeer() {
@@ -158,16 +177,42 @@ function setupGuestPeer() {
   state.isHost = false;
   setLobbyStatus('Ищем комнату…');
   state.peer = new Peer(PEER_OPTIONS);
-  state.peer.on('error', error => { console.error(error); $('#joinError').textContent = 'Не удалось подключиться: проверь код и попроси ведущего не закрывать комнату'; setLobbyStatus('Комната не найдена', 'error'); });
-  state.peer.on('open', () => {
-    const connection = state.peer.connect(roomPeerId(state.roomCode), { reliable: true });
-    state.connections = [connection];
-    const connectionTimeout = setTimeout(() => { if (!connection.open) { $('#joinError').textContent = 'Не удалось достучаться до комнаты. У ведущего в лобби должно быть написано «Комната готова»; проверь, что вкладка ведущего открыта.'; setLobbyStatus('Подключение не установлено', 'error'); } }, 20000);
-    connection.on('open', () => { clearTimeout(connectionTimeout); state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
-    connection.on('data', message => handlePeerMessage(message, connection));
-    connection.on('error', error => { console.error(error); clearTimeout(connectionTimeout); $('#joinError').textContent = 'Сервер не смог соединить игроков. У ведущего должна быть активна готовая комната.'; setLobbyStatus('Сервер не соединил игроков', 'error'); });
-    connection.on('close', () => { clearTimeout(connectionTimeout); setLobbyStatus('Ведущий вышел или соединение прервано', 'error'); });
-  });
+  let connectionTimeout = null;
+  const connectGuest = () => {
+    state.guestAttempts += 1;
+    setLobbyStatus(`Подключаемся к серверу (${state.guestAttempts}/3)…`);
+    const peer = new Peer(PEER_OPTIONS);
+    state.peer = peer;
+    peer.on('open', () => {
+      if (state.peer !== peer) return;
+      const connection = peer.connect(roomPeerId(state.roomCode), { reliable: true });
+      state.connections = [connection];
+      connectionTimeout = setTimeout(() => {
+        if (!connection.open) {
+          $('#joinError').textContent = 'Не удалось достучаться до комнаты. У ведущего должен быть статус «Комната создана · ждём игроков», а его вкладка должна оставаться открытой.';
+          setLobbyStatus('Сервер доступен, но комната не отвечает', 'error');
+        }
+      }, 12000);
+      connection.on('open', () => { clearTimeout(connectionTimeout); state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
+      connection.on('data', message => handlePeerMessage(message, connection));
+      connection.on('error', error => { console.error('PeerJS connection error:', error); clearTimeout(connectionTimeout); $('#joinError').textContent = 'Соединение с комнатой не установлено. Проверь код и статус комнаты у ведущего.'; setLobbyStatus('Комната не отвечает', 'error'); });
+      connection.on('close', () => { clearTimeout(connectionTimeout); setLobbyStatus('Ведущий вышел или соединение прервано', 'error'); });
+    });
+    peer.on('error', error => {
+      if (state.peer !== peer) return;
+      console.error('PeerJS guest error:', error.type, error);
+      if (state.guestAttempts < 3) {
+        setLobbyStatus(`Сервер не ответил · повтор ${state.guestAttempts + 1}/3`);
+        peer.destroy();
+        peerStartupTimeout = setTimeout(connectGuest, 1500);
+        return;
+      }
+      $('#joinError').textContent = `Не удалось связаться с сервером комнат (${error.type || 'ошибка сети'}). Попробуй позже.`;
+      setLobbyStatus('Нет связи с сервером комнат после 3 попыток', 'error');
+    });
+  };
+  state.guestAttempts = 0;
+  connectGuest();
 }
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
