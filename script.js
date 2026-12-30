@@ -66,6 +66,11 @@ function randomCode() {
 
 function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
 
+function normalizeRoomCode(value) {
+  const match = String(value || '').toUpperCase().match(/[A-Z0-9]{6}/);
+  return match ? match[0] : '';
+}
+
 function broadcastLobby() {
   const message = { type: 'lobby', players: state.players, roomCode: state.roomCode };
   state.connections.forEach(connection => { if (connection.open) connection.send(message); });
@@ -119,7 +124,8 @@ function setupGuestPeer() {
   state.peer.on('open', () => {
     const connection = state.peer.connect(roomPeerId(state.roomCode), { reliable: true });
     state.connections = [connection];
-    connection.on('open', () => { state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
+    const connectionTimeout = setTimeout(() => { if (!connection.open) { $('#joinError').textContent = 'Комната не найдена. Проверь код и не закрывай вкладку ведущего'; setLobbyStatus('Комната не найдена', 'error'); } }, 12000);
+    connection.on('open', () => { clearTimeout(connectionTimeout); state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
     connection.on('data', message => handlePeerMessage(message, connection));
     connection.on('error', error => { console.error(error); $('#joinError').textContent = 'Соединение с комнатой прервано'; setLobbyStatus('Соединение прервано', 'error'); });
     connection.on('close', () => { setLobbyStatus('Ведущий вышел из комнаты', 'error'); });
@@ -288,10 +294,11 @@ $$('[data-action]').forEach(button => button.addEventListener('click', () => {
 }));
 
 $$('.category').forEach(category => category.addEventListener('click', () => { $$('.category').forEach(item => item.classList.remove('active')); category.classList.add('active'); state.category = category.dataset.category; }));
-$('#joinCode').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 6); });
+$('#joinCode').addEventListener('input', event => { event.target.value = normalizeRoomCode(event.target.value); });
 const joinButton = document.querySelector('[data-action="join-room"]');
 joinButton.addEventListener('click', () => {
-  const code = $('#joinCode').value.trim();
+  const code = normalizeRoomCode($('#joinCode').value);
+  $('#joinCode').value = code;
   if (code.length !== 6) { $('#joinError').textContent = 'Код должен состоять из 6 символов'; return; }
   const name = $('#joinName').value.trim() || 'Игрок';
   state.roomCode = code;
@@ -309,5 +316,5 @@ joinButton.addEventListener('click', () => {
 
 window.addEventListener('keydown', event => { if (event.key === 'Escape') $('#rulesModal').classList.add('hidden'); });
 const params = new URLSearchParams(location.search);
-if (params.get('room')) { $('#joinCode').value = params.get('room').toUpperCase().slice(0, 6); showScreen('joinScreen'); }
+if (params.get('room')) { $('#joinCode').value = normalizeRoomCode(params.get('room')); showScreen('joinScreen'); }
 $('#headerAvatar').textContent = initials(state.playerName);
