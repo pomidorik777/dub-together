@@ -1,3 +1,8 @@
+window.DUB_DESKTOP_HOST = new URLSearchParams(location.search).get('dubhost') === '1';
+const PUBLIC_SITE = 'https://pomidorik777.github.io/dub-together/';
+const MQTT_URL = 'wss://broker.emqx.io:8084/mqtt';
+const MQTT_OPTIONS = { connectTimeout: 8000, reconnectPeriod: 3000, keepalive: 30, clean: true };
+
 const state = {
   screen: 'homeScreen',
   playerName: localStorage.getItem('dub-name') || '',
@@ -12,14 +17,20 @@ const state = {
   chunks: [],
   timer: null,
   seconds: 45,
-  peer: null,
-  connections: [],
+  mqtt: null,
+  pingClient: null,
+  pingTimer: null,
+  joinRetry: null,
+  joinTimeout: null,
   isHost: false,
   connected: false,
-  hostAttempts: 0,
-  guestAttempts: 0,
-  guestRetryTimer: null,
+  playerId: '',
 };
+
+function inviteLink(code = state.roomCode) {
+  const base = window.DUB_DESKTOP_HOST ? PUBLIC_SITE : `${location.origin}${location.pathname}`;
+  return `${base}?room=${encodeURIComponent(code)}`;
+}
 
 const scenes = {
   mix: [
@@ -67,183 +78,212 @@ function randomCode() {
   return Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
 }
 
-const PEER_OPTIONS = {
-  host: 'peerjs-server.onrender.com',
-  port: 443,
-  path: '/',
-  secure: true,
-  debug: 2,
-  config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
-};
-
-let peerStartupTimeout = null;
-
-function clearPeerStartupTimeout() {
-  clearTimeout(peerStartupTimeout);
-  peerStartupTimeout = null;
-}
-
-async function wakeRoomServer() {
-  setLobbyStatus('Запускаем сервер комнат…');
-  try {
-    await Promise.race([
-      fetch('https://peerjs-server.onrender.com/', { cache: 'no-store', mode: 'cors' }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('wake timeout')), 90000)),
-    ]);
-  } catch (error) {
-    console.warn('Room server warm-up did not finish:', error);
-  }
-}
-
-function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
-
 function normalizeRoomCode(value) {
   const match = String(value || '').toUpperCase().match(/[A-Z0-9]{6}/);
   return match ? match[0] : '';
 }
 
-function broadcastLobby() {
-  const message = { type: 'lobby', players: state.players, roomCode: state.roomCode };
-  state.connections.forEach(connection => { if (connection.open) connection.send(message); });
-  renderPlayers();
-}
+function roomTopic(code, kind) { return `dub/v2/${code.toUpperCase()}/${kind}`; }
+function makeId(prefix) { return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`; }
 
 function setLobbyStatus(text, type = '') {
   const status = $('#lobbyStatus');
-  const ready = type === 'connected' && state.isHost && Boolean(state.peer?.open);
+  const ready = type === 'connected' && state.isHost && state.connected;
   const copyButton = $('#copyCodeButton');
   const startButton = $('#startGameButton');
   if (status) { status.textContent = text; status.className = `lobby-status ${type}`; }
-  if (copyButton) { copyButton.disabled = !ready; copyButton.textContent = ready ? 'Скопировать ↗' : 'Сервер запускается…'; }
+  if (copyButton) { copyButton.disabled = !ready; copyButton.textContent = ready ? 'Скопировать ↗' : 'Подключаемся…'; }
   if (startButton) { startButton.disabled = !ready; startButton.textContent = ready ? 'Начать игру →' : 'Ждём сервер…'; }
 }
 
-function handlePeerMessage(message, connection) {
-  if (!message || typeof message !== 'object') return;
-  if (message.type === 'join' && state.isHost) {
-    if (!state.players.some(player => player.id === message.player.id)) state.players.push(message.player);
-    connection.playerId = message.player.id;
-    if (!state.connections.includes(connection)) state.connections.push(connection);
-    broadcastLobby();
-  }
-  if (message.type === 'lobby') {
-    state.players = message.players || state.players;
-    state.roomCode = message.roomCode || state.roomCode;
-    renderPlayers();
-    setLobbyStatus('Подключено к комнате · список общий', 'connected');
-  }
+function updatePingBadge(ms) {
+  const badge = $('#pingBadge');
+  if (!badge) return;
+  badge.textContent = `PING ${Math.max(1, Math.round(ms))} ms`;
+  badge.classList.toggle('warn', ms > 150);
 }
 
-function setupHostPeer() {
-  if (!window.Peer || !state.roomCode) return;
-  if (state.peer) state.peer.destroy();
-  clearPeerStartupTimeout();
-  state.hostAttempts = 0;
-  state.isHost = true;
+function startPingMonitor() {
+  if (!window.mqtt || state.pingClient) return;
+  const topic = `dub/v2/ping/${makeId('echo')}`;
+  const client = mqtt.connect(MQTT_URL, MQTT_OPTIONS);
+  state.pingClient = client;
+  let lastPong = 0;
+  const send = () => { if (client.connected) client.publish(topic, JSON.stringify({ t: Date.now() })); };
+  client.on('connect', () => {
+    client.subscribe(topic, () => {
+      send();
+      clearInterval(state.pingTimer);
+      state.pingTimer = setInterval(() => {
+        send();
+        const badge = $('#pingBadge');
+        if (badge && lastPong && Date.now() - lastPong > 9000) { badge.textContent = 'PING —'; badge.classList.add('warn'); }
+      }, 3000);
+    });
+  });
+  client.on('message', (receivedTopic, payload) => {
+    if (receivedTopic !== topic) return;
+    try { const message = JSON.parse(payload.toString()); if (message.t) { lastPong = Date.now(); updatePingBadge(lastPong - message.t); } } catch {}
+  });
+  client.on('close', () => { const badge = $('#pingBadge'); if (badge) { badge.textContent = 'PING —'; badge.classList.add('warn'); } });
+}
+
+function disconnectRoom() {
+  clearInterval(state.joinRetry);
+  clearTimeout(state.joinTimeout);
+  state.joinRetry = null;
+  state.joinTimeout = null;
+  if (state.mqtt) {
+    try {
+      if (state.connected && state.isHost && state.roomCode) {
+        const topic = roomTopic(state.roomCode, 'out');
+        const payload = JSON.stringify({ type: 'closed', code: state.roomCode });
+        const announcer = state.pingClient?.connected ? state.pingClient : state.mqtt;
+        announcer.publish(topic, payload);
+      }
+      state.mqtt.end(true);
+    } catch {}
+    state.mqtt = null;
+  }
   state.connected = false;
-  setLobbyStatus('Запускаем сервер комнат…');
-  const connectHost = () => {
-    state.hostAttempts += 1;
-    setLobbyStatus(`Подключаем комнату (попытка ${state.hostAttempts}/6)…`);
-    const peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
-    state.peer = peer;
-    peerStartupTimeout = setTimeout(() => {
-      if (state.peer === peer && !peer.open) {
-        peer.destroy();
-        setLobbyStatus(`Сервер просыпается · повтор ${state.hostAttempts + 1}…`);
-        peerStartupTimeout = setTimeout(connectHost, Math.min(4000 + state.hostAttempts * 1500, 15000));
-      }
-    }, 20000);
-    peer.on('open', () => {
-      if (state.peer !== peer) return;
-      clearPeerStartupTimeout();
-      state.hostAttempts = 0;
-      setLobbyStatus('Комната создана · ждём игроков', 'connected');
-      peerStartupTimeout = setTimeout(() => {
-        if (state.peer === peer && !peer.destroyed) {
-          setLobbyStatus('Проверяем связь с комнатой…');
-          peer.reconnect();
-        }
-      }, 45000);
-    });
-    peer.on('error', error => {
-      if (state.peer !== peer) return;
-      clearPeerStartupTimeout();
-      console.error('PeerJS host error:', error.type, error);
-      if (error.type === 'unavailable-id') {
-        setLobbyStatus('Код занят · выйди и создай новую комнату', 'error');
-        return;
-      }
-      setLobbyStatus(`Связь с сервером потеряна · повтор ${state.hostAttempts + 1}…`);
-      peerStartupTimeout = setTimeout(connectHost, Math.min(4000 + state.hostAttempts * 1500, 15000));
-    });
-    peer.on('disconnected', () => {
-      if (state.peer !== peer || state.hostAttempts) return;
-      setLobbyStatus('Связь с сервером потеряна · переподключаем…');
-      peerStartupTimeout = setTimeout(() => { if (!peer.destroyed && !peer.open) peer.reconnect(); }, 1500);
-    });
-    peer.on('connection', connection => {
-      state.connected = true;
-      connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
-      connection.on('close', () => { state.connections = state.connections.filter(item => item !== connection); });
-    });
-  };
-  wakeRoomServer().finally(connectHost);
 }
 
-function setupGuestPeer() {
-  if (!window.Peer || !state.roomCode) return;
-  if (state.peer) state.peer.destroy();
+function publishRoom(message) {
+  if (!state.mqtt || !state.mqtt.connected || !state.roomCode) return;
+  state.mqtt.publish(roomTopic(state.roomCode, 'out'), JSON.stringify(message));
+}
+
+function setupHostRoom() {
+  disconnectRoom();
+  if (!window.mqtt) { setLobbyStatus('Не удалось загрузить модуль комнат · обнови страницу', 'error'); return; }
+  state.isHost = true;
+  state.playerId = makeId('host');
+  state.players = [{ id: state.playerId, name: state.playerName, host: true }];
+  renderPlayers();
+  setLobbyStatus('Подключаемся к серверу комнаты…');
+  const inTopic = roomTopic(state.roomCode, 'in');
+  const outTopic = roomTopic(state.roomCode, 'out');
+  const hostOptions = {
+    ...MQTT_OPTIONS,
+    will: { topic: outTopic, payload: JSON.stringify({ type: 'closed', code: state.roomCode }), qos: 0, retain: false },
+  };
+  const client = mqtt.connect(MQTT_URL, hostOptions);
+  state.mqtt = client;
+  const publishLobby = () => {
+    renderPlayers();
+    if (!client.connected) return;
+    client.publish(outTopic, JSON.stringify({ type: 'lobby', code: state.roomCode, players: state.players }));
+  };
+  client.on('connect', () => {
+    client.subscribe(inTopic, error => {
+      if (error) { setLobbyStatus('Не удалось открыть комнату · попробуй ещё раз', 'error'); return; }
+      state.connected = true;
+      setLobbyStatus('Комната создана · ждём игроков', 'connected');
+      publishLobby();
+    });
+  });
+  client.on('reconnect', () => { if (state.screen === 'lobbyScreen') setLobbyStatus('Связь потеряна · переподключаемся…'); });
+  client.on('close', () => { if (state.isHost) { state.connected = false; if (state.screen === 'lobbyScreen') setLobbyStatus('Связь потеряна · переподключаемся…'); } });
+  client.on('error', error => {
+    console.error('MQTT host error:', error.message || error);
+    if (!client.connected && state.screen === 'lobbyScreen' && state.mqtt === client) setLobbyStatus('Нет связи с сервером комнат · проверяем соединение…', 'error');
+  });
+  client.on('message', (topic, payload) => {
+    if (topic !== inTopic) return;
+    let message;
+    try { message = JSON.parse(payload.toString()); } catch { return; }
+    if (message.type === 'join' && message.player) {
+      if (message.code && message.code !== state.roomCode) return;
+      const existing = state.players.find(player => player.id === message.player.id);
+      if (!existing) {
+        if (state.players.length >= 8) return;
+        state.players.push({ id: message.player.id, name: String(message.player.name || 'Игрок').slice(0, 18), host: false });
+      }
+      publishLobby();
+      if (state.screen === 'gameScreen') {
+        client.publish(outTopic, JSON.stringify({ type: 'start', category: state.category }));
+        client.publish(outTopic, JSON.stringify({ type: 'round', round: state.round }));
+      }
+    }
+    if (message.type === 'leave' && message.id) {
+      state.players = state.players.filter(player => player.id !== message.id || player.host);
+      publishLobby();
+    }
+  });
+}
+
+function setupGuestRoom() {
+  disconnectRoom();
+  if (!window.mqtt) { setLobbyStatus('Не удалось загрузить модуль комнат · обнови страницу', 'error'); return; }
   state.isHost = false;
-  setLobbyStatus('Ищем комнату…');
-  state.peer = new Peer(PEER_OPTIONS);
-  let connectionTimeout = null;
-  const connectGuest = () => {
-    if (state.peer && !state.peer.destroyed) state.peer.destroy();
-    state.guestAttempts += 1;
-    setLobbyStatus(`Подключаемся к серверу (попытка ${state.guestAttempts})…`);
-    const peer = new Peer(PEER_OPTIONS);
-    state.peer = peer;
-    peer.on('open', () => {
-      if (state.peer !== peer) return;
-      const connection = peer.connect(roomPeerId(state.roomCode), { reliable: true });
-      state.connections = [connection];
-      connectionTimeout = setTimeout(() => {
-        if (!connection.open && state.guestAttempts < 8) {
-          setLobbyStatus(`Комната пока не отвечает · повтор ${state.guestAttempts + 1}/8…`);
-          peer.destroy();
-          state.peer = null;
-          state.guestRetryTimer = setTimeout(connectGuest, 3000);
-          return;
-        }
-        if (!connection.open) {
-          $('#joinError').textContent = 'Сервер пока не нашёл комнату. Проверь, что ведущий оставил страницу открытой и у него показано «Комната создана · ждём игроков». Попробуем снова автоматически.';
-          setLobbyStatus(`Ждём регистрацию комнаты · повтор ${state.guestAttempts + 1}…`);
-          peer.destroy();
-          state.peer = null;
-          state.guestRetryTimer = setTimeout(connectGuest, 5000);
+  state.playerId = makeId('guest');
+  state.players = [{ id: state.playerId, name: state.playerName, host: false }];
+  renderPlayers();
+  setLobbyStatus('Подключаемся к комнате…');
+  const inTopic = roomTopic(state.roomCode, 'in');
+  const outTopic = roomTopic(state.roomCode, 'out');
+  const client = mqtt.connect(MQTT_URL, MQTT_OPTIONS);
+  state.mqtt = client;
+  const sendJoin = () => {
+    if (!client.connected) return;
+    client.publish(inTopic, JSON.stringify({ type: 'join', code: state.roomCode, player: { id: state.playerId, name: state.playerName, host: false } }));
+  };
+  client.on('connect', () => {
+    client.subscribe(outTopic, error => {
+      if (error) { setLobbyStatus('Не удалось подключиться к комнате · попробуй ещё раз', 'error'); return; }
+      setLobbyStatus('Ищем комнату ведущего…');
+      sendJoin();
+      clearInterval(state.joinRetry);
+      state.joinRetry = setInterval(sendJoin, 3000);
+      clearTimeout(state.joinTimeout);
+      state.joinTimeout = setTimeout(() => {
+        if (!state.connected) {
+          $('#joinError').textContent = 'Комната не найдена. Убедись, что ведущий запустил игру, создал комнату и не закрывает приложение, затем проверь код.';
+          setLobbyStatus('Ведущий пока не отвечает · всё ещё ищем…', 'error');
+          toast('Комната не найдена — проверь код или попроси новую ссылку');
         }
       }, 15000);
-      connection.on('open', () => { clearTimeout(connectionTimeout); state.connected = true; setLobbyStatus('Подключено к комнате · список общий', 'connected'); connection.send({ type: 'join', player: { name: state.playerName, id: `${state.playerName}-${Date.now()}`, host: false } }); toast('Подключение к комнате установлено'); });
-      connection.on('data', message => handlePeerMessage(message, connection));
-      connection.on('error', error => { console.error('PeerJS connection error:', error); clearTimeout(connectionTimeout); if (state.guestAttempts < 8) { setLobbyStatus(`Комната отвечает с задержкой · повтор ${state.guestAttempts + 1}/8…`); state.guestRetryTimer = setTimeout(connectGuest, 3000); return; } $('#joinError').textContent = 'Соединение не установлено. Попроси ведущего создать новую комнату и отправить новый код.'; setLobbyStatus('Не удалось подключиться к комнате', 'error'); });
-      connection.on('close', () => { clearTimeout(connectionTimeout); if (!state.connected && state.guestAttempts < 8) { state.guestRetryTimer = setTimeout(connectGuest, 3000); return; } setLobbyStatus('Ведущий вышел или соединение прервано', 'error'); });
     });
-    peer.on('error', error => {
-      if (state.peer !== peer) return;
-      console.error('PeerJS guest error:', error.type, error);
-      if (state.guestAttempts < 8) {
-        setLobbyStatus(`Сервер не ответил · повтор ${state.guestAttempts + 1}/8…`);
-        peer.destroy();
-        state.guestRetryTimer = setTimeout(connectGuest, 3000);
-        return;
+  });
+  client.on('close', () => { if (!state.isHost && state.screen === 'lobbyScreen') setLobbyStatus('Связь потеряна · переподключаемся…', 'error'); });
+  client.on('error', error => {
+    console.error('MQTT guest error:', error.message || error);
+    if (!client.connected && state.screen === 'lobbyScreen' && state.mqtt === client) setLobbyStatus('Нет связи с сервером комнат · проверяем соединение…', 'error');
+  });
+  client.on('message', (topic, payload) => {
+    if (topic !== outTopic) return;
+    let message;
+    try { message = JSON.parse(payload.toString()); } catch { return; }
+    if (message.code && message.code !== state.roomCode) return;
+    if (message.type === 'lobby' && Array.isArray(message.players)) {
+      const firstConnect = !state.connected;
+      state.connected = true;
+      clearInterval(state.joinRetry);
+      state.joinRetry = null;
+      clearTimeout(state.joinTimeout);
+      state.players = message.players;
+      renderPlayers();
+      if (firstConnect && state.screen === 'lobbyScreen') {
+        setLobbyStatus('Подключено к комнате · список общий', 'connected');
+        $('#joinError').textContent = '';
+        toast('Подключение к комнате установлено');
       }
-      $('#joinError').textContent = `Не удалось связаться с сервером комнат (${error.type || 'ошибка сети'}). Попробуй позже.`;
-      setLobbyStatus('Нет связи с сервером комнат', 'error');
-    });
-  };
-  state.guestAttempts = 0;
-  wakeRoomServer().finally(connectGuest);
+    }
+    if (message.type === 'start' && state.isHost === false) {
+      state.category = scenes[message.category] ? message.category : 'mix';
+      startGame(false);
+    }
+    if (message.type === 'round' && state.isHost === false && state.screen === 'gameScreen') {
+      const round = Math.max(1, Math.min(5, Number(message.round) || 1));
+      state.round = round;
+      renderScene();
+    }
+    if (message.type === 'closed') {
+      state.connected = false;
+      if (state.screen === 'lobbyScreen') setLobbyStatus('Ведущий закрыл комнату', 'error');
+      if (state.screen === 'gameScreen') toast('Ведущий закрыл комнату');
+    }
+  });
 }
 
 function initials(name) { return (name || '?').trim().slice(0, 2).toUpperCase(); }
@@ -264,10 +304,11 @@ function openLobby(name) {
   state.players = [{ name: state.playerName, host: true }];
   $('#headerAvatar').textContent = initials(state.playerName);
   $('#roomCode').textContent = state.roomCode;
-  $('#roomLink').textContent = `${location.origin}${location.pathname}?room=${state.roomCode}`;
+  $('#roomLink').textContent = inviteLink();
+  $('#copyCodeButton').disabled = true;
   renderPlayers();
   showScreen('lobbyScreen');
-  setupHostPeer();
+  setupHostRoom();
 }
 
 function getScene() { return scenes[state.category][state.round - 1] || scenes[state.category][0]; }
@@ -279,7 +320,6 @@ function renderScene() {
   $('#sceneDescription').textContent = scene.description;
   $('#sceneHint').textContent = scene.hint;
   $('#myScore').textContent = state.score;
-  $('#croissant')?.remove();
   const emoji = $('#sceneVisual .croissant');
   if (emoji) emoji.textContent = scene.visual;
   $('#roundResult').classList.remove('show');
@@ -290,7 +330,8 @@ function renderScene() {
   startTimer();
 }
 
-function startGame() {
+function startGame(broadcast = true) {
+  if (broadcast && state.isHost && state.connected) publishRoom({ type: 'start', category: state.category });
   state.round = 1;
   state.score = 0;
   state.submissions = [];
@@ -369,6 +410,7 @@ function submitLine(auto = false) {
 function nextRound() {
   if (state.round >= 5) { showResults(); return; }
   state.round += 1;
+  if (state.isHost && state.connected) publishRoom({ type: 'round', round: state.round });
   renderScene();
 }
 
@@ -383,11 +425,29 @@ function showResults() {
 }
 
 async function copyCode() {
-  try { await navigator.clipboard.writeText(`${state.roomCode} — ${location.origin}${location.pathname}?room=${state.roomCode}`); toast('Код и ссылка скопированы'); }
+  try { await navigator.clipboard.writeText(`${state.roomCode} — ${inviteLink()}`); toast('Код и ссылка скопированы'); }
   catch { toast(`Код комнаты: ${state.roomCode}`); }
 }
 
-function leaveRoom() { clearInterval(state.timer); clearPeerStartupTimeout(); clearTimeout(state.guestRetryTimer); state.connections.forEach(connection => connection.close?.()); state.connections = []; state.peer?.destroy(); state.peer = null; showScreen('homeScreen'); }
+function leaveRoom() {
+  clearInterval(state.timer);
+  if (state.mqtt && state.connected && !state.isHost && state.roomCode) {
+    try { state.mqtt.publish(roomTopic(state.roomCode, 'in'), JSON.stringify({ type: 'leave', id: state.playerId })); } catch {}
+  }
+  disconnectRoom();
+  state.roomCode = '';
+  state.players = [];
+  state.isHost = false;
+  showScreen('homeScreen');
+}
+
+function addBot() {
+  if (state.players.length >= 8) { toast('В комнате уже максимум игроков'); return; }
+  const names = ['Аня', 'Марк', 'Соня', 'Костя', 'Лера', 'Илья'];
+  state.players.push({ id: makeId('bot'), name: names[state.players.length - 1] || `Игрок ${state.players.length + 1}`, host: false });
+  if (state.mqtt?.connected && state.roomCode) state.mqtt.publish(roomTopic(state.roomCode, 'out'), JSON.stringify({ type: 'lobby', code: state.roomCode, players: state.players }));
+  renderPlayers();
+}
 
 $$('[data-action]').forEach(button => button.addEventListener('click', () => {
   const action = button.dataset.action;
@@ -395,10 +455,10 @@ $$('[data-action]').forEach(button => button.addEventListener('click', () => {
   if (action === 'close-rules') $('#rulesModal').classList.add('hidden');
   if (action === 'home') { $('#rulesModal').classList.add('hidden'); leaveRoom(); }
   if (action === 'create-room') showScreen('setupScreen');
-  if (action === 'join-open') showScreen('joinScreen');
+  if (action === 'join-open') { $('#joinName').value = state.playerName || ''; showScreen('joinScreen'); }
   if (action === 'create-lobby') openLobby($('#hostName').value);
   if (action === 'copy-code') copyCode();
-  if (action === 'add-bot') { if (state.players.length < 8) { state.players.push({ name: ['Аня', 'Марк', 'Соня', 'Костя', 'Лера', 'Илья'][state.players.length - 1] || `Игрок ${state.players.length + 1}` }); renderPlayers(); } else toast('В комнате уже максимум игроков'); }
+  if (action === 'add-bot') addBot();
   if (action === 'start-game') startGame();
   if (action === 'leave-room') leaveRoom();
   if (action === 'record') toggleRecording();
@@ -417,18 +477,29 @@ joinButton.addEventListener('click', () => {
   const name = $('#joinName').value.trim() || 'Игрок';
   state.roomCode = code;
   state.playerName = name;
+  localStorage.setItem('dub-name', name);
   state.players = [{ name, host: false }];
   $('#headerAvatar').textContent = initials(name);
   $('#roomCode').textContent = code;
-  $('#roomLink').textContent = `${location.origin}${location.pathname}?room=${code}`;
+  $('#roomLink').textContent = inviteLink(code);
   $('#joinError').textContent = '';
   renderPlayers();
   showScreen('lobbyScreen');
-  setupGuestPeer();
+  setupGuestRoom();
   toast('Подключаемся к комнате…');
 });
 
 window.addEventListener('keydown', event => { if (event.key === 'Escape') $('#rulesModal').classList.add('hidden'); });
+window.addEventListener('beforeunload', () => {
+  if (state.mqtt && state.connected && !state.isHost && state.roomCode) {
+    try { state.mqtt.publish(roomTopic(state.roomCode, 'in'), JSON.stringify({ type: 'leave', id: state.playerId })); } catch {}
+  }
+});
 const params = new URLSearchParams(location.search);
-if (params.get('room')) { $('#joinCode').value = normalizeRoomCode(params.get('room')); showScreen('joinScreen'); }
+if (params.get('room')) {
+  $('#joinCode').value = normalizeRoomCode(params.get('room'));
+  $('#joinName').value = state.playerName || '';
+  showScreen('joinScreen');
+}
 $('#headerAvatar').textContent = initials(state.playerName);
+startPingMonitor();

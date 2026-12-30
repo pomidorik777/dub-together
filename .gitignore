@@ -1,0 +1,9 @@
+node_modules/
+dist/
+bin/
+*.log
+kh.txt
+host.html
+host-preload.cjs
+host-renderer.js
+game-preload.cjs

@@ -1,0 +1,43 @@
+{
+  "name": "dub-together-host",
+  "version": "1.2.8",
+  "private": true,
+  "description": "DUB Together — хост игры для компьютера",
+  "author": "pomidorik777",
+  "main": "desktop-main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.dubtogether.host",
+    "productName": "DUB Together",
+    "asar": true,
+    "files": [
+      "desktop-main.cjs",
+      "host-server.cjs",
+      "index.html",
+      "script.js",
+      "style.css",
+      "vendor/**/*"
+    ],
+    "extraMetadata": { "main": "desktop-main.cjs" },
+    "directories": { "output": "dist" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "artifactName": "DUB-Together-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "DUB Together"
+    }
+  }
+}
