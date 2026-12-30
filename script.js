@@ -69,7 +69,16 @@ const PEER_OPTIONS = {
   port: 443,
   path: '/',
   secure: true,
+  debug: 2,
+  config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
 };
+
+let peerStartupTimeout = null;
+
+function clearPeerStartupTimeout() {
+  clearTimeout(peerStartupTimeout);
+  peerStartupTimeout = null;
+}
 
 function roomPeerId(code) { return `dub-together-${code.toUpperCase()}`; }
 
@@ -112,8 +121,22 @@ function setupHostPeer() {
   state.connected = false;
   setLobbyStatus('Комната создана · ждём игроков', 'connected');
   state.peer = new Peer(roomPeerId(state.roomCode), PEER_OPTIONS);
-  state.peer.on('open', () => setLobbyStatus('Комната создана · код можно отправлять', 'connected'));
-  state.peer.on('error', error => { console.error(error); setLobbyStatus(error.type === 'unavailable-id' ? 'Такой код уже занят · создай новую комнату' : 'Не удалось открыть комнату · попробуй ещё раз', 'error'); });
+  peerStartupTimeout = setTimeout(() => {
+    if (!state.peer?.open) setLobbyStatus('Сервер комнат не ответил · попробуй ещё раз через минуту', 'error');
+  }, 20000);
+  state.peer.on('open', () => { clearPeerStartupTimeout(); setLobbyStatus('Комната создана · код можно отправлять', 'connected'); });
+  state.peer.on('error', error => {
+    clearPeerStartupTimeout();
+    console.error('PeerJS host error:', error.type, error);
+    const messages = {
+      'unavailable-id': 'Код занят · создай новую комнату',
+      'network': 'Нет связи с сервером комнат · проверь интернет',
+      'server-error': 'Сервер комнат временно недоступен · попробуй позже',
+      'browser-incompatible': 'Браузер не поддерживает подключение комнат',
+      'ssl-unavailable': 'Для комнат требуется защищённое HTTPS-соединение',
+    };
+    setLobbyStatus(messages[error.type] || `Не удалось открыть комнату (${error.type || 'ошибка сервера'})`, 'error');
+  });
   state.peer.on('connection', connection => {
     state.connected = true;
     connection.on('open', () => { state.connections.push(connection); connection.on('data', message => handlePeerMessage(message, connection)); connection.send({ type: 'lobby', players: state.players, roomCode: state.roomCode }); });
@@ -280,7 +303,7 @@ async function copyCode() {
   catch { toast(`Код комнаты: ${state.roomCode}`); }
 }
 
-function leaveRoom() { clearInterval(state.timer); state.connections.forEach(connection => connection.close?.()); state.connections = []; state.peer?.destroy(); state.peer = null; showScreen('homeScreen'); }
+function leaveRoom() { clearInterval(state.timer); clearPeerStartupTimeout(); state.connections.forEach(connection => connection.close?.()); state.connections = []; state.peer?.destroy(); state.peer = null; showScreen('homeScreen'); }
 
 $$('[data-action]').forEach(button => button.addEventListener('click', () => {
   const action = button.dataset.action;
